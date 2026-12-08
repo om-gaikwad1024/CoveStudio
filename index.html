@@ -1,18 +1,7 @@
 <!doctype html>
-<html lang="en" class="is-loading">
+<html lang="en" class="is-loading" data-page="home">
   <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Cove Studio — Creating with character</title>
-    <meta
-      name="description"
-      content="Cove Studio is a marketing studio for modern brands: brand identity, websites, content creation, reels and social media management made in each brand's own voice."
-    />
-    <meta name="theme-color" content="#0A0A0B" />
-    <meta property="og:title" content="Cove Studio — Creating with character" />
-    <meta property="og:description" content="Brands, websites and content that sound like you. Made with character." />
-    <meta property="og:type" content="website" />
-    <link rel="icon" type="image/png" href="/img/favicon.png" />
+    <!--@head-->
     <link rel="preload" as="image" href="/img/cat-icon.webp" />
     <link rel="preload" as="image" href="/img/cove-studio.webp" />
     <!-- Critical paint: the white loader is up before any script or stylesheet,
@@ -21,13 +10,20 @@
       html, body { margin: 0; background: #0a0a0b; }
       .loader { position: fixed; inset: 0; z-index: 15; display: grid; place-items: center; background: #fff; }
       .loader__icon { width: 64px; height: auto; display: block; }
-      html.is-loading .chrome, html.is-loading main { visibility: hidden; }
+      .loader__pct { position: absolute; left: 50%; top: calc(50% + 52px); transform: translateX(-50%); margin: 0; font: 500 12px/1 "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.16em; color: #0a0a0b; font-variant-numeric: tabular-nums; }
+      .loader__bar { position: absolute; left: 50%; top: calc(50% + 76px); width: 120px; height: 2px; margin-left: -60px; background: rgba(10, 10, 11, 0.12); overflow: hidden; }
+      .loader__bar i { position: absolute; inset: 0; background: #0a0a0b; transform-origin: 0 50%; transform: scaleX(0); }
+      html.pt-arrive .loader { display: none; }
+      html.is-loading .chrome, html.is-loading main, html.is-loading .site-footer { visibility: hidden; }
     </style>
   </head>
   <body>
     <div class="loader" aria-hidden="true">
       <img draggable="false" class="loader__icon" src="/img/cat-icon.webp" alt="" width="64" height="64" />
+      <p class="loader__pct">0%</p>
+      <div class="loader__bar"><i></i></div>
     </div>
+    <a class="skip" href="#works">Skip to content</a>
 
     <!-- heat haze for the wordmark's burn-in (its strength is animated by main.ts) -->
     <svg class="fx-defs" width="0" height="0" aria-hidden="true" focusable="false">
@@ -42,7 +38,9 @@
     <canvas id="gl-dif" aria-hidden="true"></canvas>
     <div class="grain" aria-hidden="true"></div>
 
+    <!-- the header belongs to the hero: it rises away with it (the inner box carries the depth) -->
     <header class="chrome">
+      <div class="chrome__in">
       <a class="chrome__logo" href="/" aria-label="Cove Studio, home">
         <img draggable="false" data-ink="img" src="/img/cat-icon.webp" alt="" width="54" height="54" />
       </a>
@@ -60,56 +58,63 @@
       </div>
 
       <nav class="chrome__nav" aria-label="Primary">
-        <a class="pill" data-ink="pill" href="#works"><span class="pill__label" data-ink="text">Works</span></a>
-        <a class="pill" data-ink="pill" href="#profile"><span class="pill__label" data-ink="text">Profile</span></a>
-        <a class="pill" data-ink="pill" href="#contact"><span class="pill__label" data-ink="text">Contact</span></a>
+        <!--@heroNav-->
       </nav>
+      </div>
     </header>
 
     <main>
+      <!-- The hero lies over the Works section's first screen. Scrolling turns
+           it away (see turn.ts): each .depth layer rises and shrinks at its own
+           depth while a soft front lifts away and uncovers the section below. -->
       <section class="hero" id="top" aria-labelledby="hero-title">
-        <h1 class="hero__title" id="hero-title">
-          <span class="sr-only">Cove Studio — creating with character</span>
-          <span class="hero__mark" aria-hidden="true">
-            <img draggable="false" class="hero__wordmark" src="/img/cove-studio.webp" alt="" width="2172" height="724" />
-          </span>
-        </h1>
+        <div class="depth" data-at=".hero__mark">
+          <h1 class="hero__title" id="hero-title">
+            <span class="sr-only">Cove Studio — creating with character</span>
+            <span class="hero__mark" aria-hidden="true">
+              <img draggable="false" class="hero__wordmark" src="/img/cove-studio.webp" alt="" width="2172" height="724" />
+            </span>
+          </h1>
+        </div>
 
         <!-- where the 3D cat stands in the hero; the cat itself is drawn in .work-cat -->
-        <div class="hero__cat" aria-hidden="true"></div>
-        <p class="hero__scroll" data-ink="text">Scroll to experience</p>
-
-        <div class="hero__case" aria-hidden="true">
-          <div class="hero__case-tilt">
-            <img draggable="false" class="hero__case-img" src="/img/cd-poster.webp" alt="" width="480" height="480" />
-            <!-- hovering the case spins the disc up and plays it; leaving winds it down -->
-            <video class="hero__cd" muted loop playsinline preload="none" disablepictureinpicture></video>
-          </div>
+        <div class="depth">
+          <div class="hero__cat" aria-hidden="true"></div>
+          <p class="hero__scroll" data-ink="text"><!--@scrollHint--></p>
         </div>
 
-        <div class="hero__cone" aria-hidden="true">
-          <img draggable="false" src="/img/cone.webp" alt="" width="560" height="560" />
+        <div class="depth">
+          <ul class="hero__services" aria-label="What we do"><!--@heroServices--></ul>
         </div>
-
-        <ul class="hero__services" aria-label="What we do">
-          <li data-ink="text">Brand identity</li>
-          <li data-ink="text">Websites</li>
-          <li data-ink="text">Content &amp; reels</li>
-          <li data-ink="text">Social management</li>
-        </ul>
       </section>
 
-      <section class="work" id="works" aria-labelledby="work-title">
+      <!-- the hero's objects sit above the ink trail (it flows under them), so they have their own layer -->
+      <div class="hero-objects">
+        <div class="depth">
+          <div class="hero__case" aria-hidden="true">
+            <div class="hero__case-tilt">
+              <img draggable="false" class="hero__case-img" src="/img/cd-poster.webp" alt="" width="480" height="480" />
+              <!-- hovering the case spins the disc up and plays it; leaving winds it down -->
+              <video class="hero__cd" muted loop playsinline preload="none" disablepictureinpicture></video>
+            </div>
+          </div>
+        </div>
+        <div class="depth">
+          <div class="hero__cone" aria-hidden="true">
+            <img draggable="false" src="/img/cone.webp" alt="" width="560" height="560" />
+          </div>
+        </div>
+      </div>
+
+      <section class="work" aria-labelledby="work-title" data-words="<!--@worksWords-->">
+        <!-- the section is in place once the turn is over: links land there -->
+        <div class="work__anchor" id="works" aria-hidden="true"></div>
         <h2 class="sr-only" id="work-title">Marketing Studio — selected work</h2>
 
         <!-- the bottom row stays with the section while it is on screen -->
         <div class="work__bar">
           <div class="work__bar-in">
-            <p class="work__tag"><span class="work__tag-icon"></span>Independent Tech Lead—Developer</p>
-            <nav class="work__nav" aria-label="Section">
-              <a href="#works">Projects,</a> <a href="#profile">Services,</a> <a href="#profile">About</a>
-            </nav>
-            <a class="work__contact" href="#contact">Contact</a>
+            <!--@barIn-->
           </div>
         </div>
 
@@ -117,7 +122,7 @@
           <!-- words: under the ink trail, so the trail inverts them -->
           <div class="work__stage">
             <div class="wt wt--ink" aria-hidden="true"></div>
-            <p class="work__blurb">Over a decade of experience implementing fully custom, high-quality interactive experiences.</p>
+            <p class="work__blurb"><!--@worksBlurb--></p>
           </div>
           <!-- the reel: above the ink trail, so the trail never touches it -->
           <div class="work__media">
@@ -129,36 +134,26 @@
           </div>
         </div>
 
-        <div class="work__cards" style="--n: 5">
+        <div class="work__cards" style="--n: <!--@deckN-->">
           <div class="work__cards-text">
-            <p class="work__count"><span class="work__sq"></span><span class="work__count-n">(01—05)</span></p>
-            <p class="work__label work__label--sel"><span class="work__sq"></span>Selected Projects <sup>(05)</sup></p>
-            <p class="work__label work__label--all">All Projects <sup>(33)</sup></p>
+            <!--@cardsText-->
           </div>
           <div class="work__cards-stage">
             <div class="work__deck">
-              <button class="card" type="button" aria-label="Play project 1"><video data-src="/video/cardvid1.mp4" muted loop playsinline preload="none" poster="/video/work-poster.webp" aria-hidden="true"></video><canvas aria-hidden="true"></canvas></button>
-              <button class="card" type="button" aria-label="Play project 2"><video data-src="/video/cardvid2.mp4" muted loop playsinline preload="none" poster="/video/work-poster.webp" aria-hidden="true"></video><canvas aria-hidden="true"></canvas></button>
-              <button class="card" type="button" aria-label="Play project 3"><video data-src="/video/cardvid3.mp4" muted loop playsinline preload="none" poster="/video/work-poster.webp" aria-hidden="true"></video><canvas aria-hidden="true"></canvas></button>
-              <button class="card" type="button" aria-label="Play project 4"><video data-src="/video/cardvid4.mp4" muted loop playsinline preload="none" poster="/video/work-poster.webp" aria-hidden="true"></video><canvas aria-hidden="true"></canvas></button>
-              <button class="card" type="button" aria-label="Play project 5"><video data-src="/video/cardvid5.mp4" muted loop playsinline preload="none" poster="/video/work-poster.webp" aria-hidden="true"></video><canvas aria-hidden="true"></canvas></button>
+              <!--@deck-->
             </div>
-            <button class="work__next" type="button" aria-label="Watch the showreel">
-              <canvas aria-hidden="true"></canvas>
-              <span class="work__next-chip" aria-hidden="true"></span>
-            </button>
           </div>
         </div>
       </section>
+
+      <!-- after the cards: the studio, services, numbers, process -->
+      <!--@homeSections-->
     </main>
+    <!--@footer-->
 
     <!-- the cat, the cursor and the player live above the page -->
     <canvas class="work-cat" aria-hidden="true"></canvas>
     <div class="work-cursor" aria-hidden="true"></div>
-    <div class="cardplay" hidden>
-      <canvas class="cardplay__still" aria-hidden="true"></canvas>
-      <video class="cardplay__video" playsinline preload="none"></video>
-    </div>
     <div class="player" role="dialog" aria-modal="true" aria-label="Showreel" hidden>
       <button class="player__btn player__close" type="button" aria-label="Close video"></button>
       <button class="player__btn player__sound" type="button" aria-label="Mute"></button>
@@ -169,6 +164,11 @@
       </div>
       <div class="player__chip is-hidden" aria-hidden="true"></div>
     </div>
+
+    <!-- the menu, once the hero has turned away -->
+    <button class="menu-btn home-menu" type="button" aria-expanded="false" aria-controls="menu" data-menu-open><span class="menu-btn__label">Menu</span><!--@menuIco--></button>
+    <!--@menu-->
+    <!--@curtain-->
 
     <script type="module" src="/src/main.ts"></script>
   </body>

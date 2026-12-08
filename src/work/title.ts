@@ -185,14 +185,28 @@ export class Title {
     }
     this.base[0] = { x: x1, y: y1 }
     this.base[1] = { x: x2, y: y2 }
+    // lines scale from their top-left (see offset's depth)
+    for (const line of this.lines) line.forEach((l) => (l.style.transformOrigin = "0 0"))
     this.offset(0, 0, 0, 0)
     this.buildPixels()
   }
 
-  offset(dx1: number, dy1: number, dx2: number, dy2: number) {
+  /**
+   * Moves the lines from their resting places. `depth` puts the whole heading
+   * at a distance: every point moves toward the vanishing point (vx, vy) as
+   * it shrinks by s (both layers alike, since both are laid out in screen px).
+   */
+  offset(dx1: number, dy1: number, dx2: number, dy2: number, depth?: { s: number; vx: number; vy: number }) {
     const b = this.base
-    const t1 = `translate3d(${(b[0].x + dx1).toFixed(2)}px, ${(b[0].y + dy1).toFixed(2)}px, 0)`
-    const t2 = `translate3d(${(b[1].x + dx2).toFixed(2)}px, ${(b[1].y + dy2).toFixed(2)}px, 0)`
+    const s = depth && depth.s < 0.9999 ? depth.s : 1
+    const at = (x: number, y: number) => {
+      if (s === 1 || !depth) return `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0)`
+      const X = depth.vx + (x - depth.vx) * s
+      const Y = depth.vy + (y - depth.vy) * s
+      return `translate3d(${X.toFixed(2)}px, ${Y.toFixed(2)}px, 0) scale(${s.toFixed(4)})`
+    }
+    const t1 = at(b[0].x + dx1, b[0].y + dy1)
+    const t2 = at(b[1].x + dx2, b[1].y + dy2)
     this.lines[0].forEach((l) => (l.style.transform = t1))
     this.lines[1].forEach((l) => (l.style.transform = t2))
   }

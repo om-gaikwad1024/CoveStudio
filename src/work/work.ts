@@ -1,16 +1,17 @@
 // The Works section.
 //
-// 1. Arrival (always seen in full the first time): the page settles on the
-//    section and holds while a small reel card rises, flies into its frame and
-//    resolves out of pixels; the heading flickers in letter by letter; the cat
-//    spins once. Word one starts exactly on the reel's left edge and word
-//    two's I ends on it, so M, edge and I share one vertical line.
+// 1. Arrival, scrubbed by the hero's turn (turn.ts): as the hero rises away
+//    and the soft front uncovers the section, a small reel card rises, flies
+//    into its frame and resolves out of pixels, exactly as far as the page has
+//    been scrolled; the heading flickers in letter by letter; the cat spins
+//    once. Word one starts exactly on the reel's left edge and word two's I
+//    ends on it, so M, edge and I share one vertical line.
 // 2. Scroll: over two screens of scrolling the reel grows to fill the screen
 //    (looping its first 20 s), the heading folds into one row and leaves, the
 //    cat climbs to the top right and becomes the logo. Then project cards rise
 //    straight up and peel away like sticky notes, alternating left and right,
 //    with a small "next" card at the bottom right.
-// 3. Hover: the reel (or a card) pixelates and the cat turns further right.
+// 3. Hover: the reel pixelates and the cat turns further right.
 //    Click: the same picture zooms to fill the screen, goes to black, and the
 //    film starts from the top a second later, fading in, with sound.
 
@@ -19,23 +20,34 @@ import type Lenis from "lenis"
 import { VideoGL, type ReelRect } from "./videoGL"
 import { Title, flickerWords, splitWords } from "./title"
 import { Player } from "./player"
+import { CardFilms } from "./cardFilms"
 import { ICONS, pixelSvg } from "./icons"
 import type { Cat3D } from "./cat3d"
+import type { Turn } from "../turn"
 
+/** the heading's two words when the page does not name them (content/site.ts does) */
 const WORDS: [string, string] = ["MARKETING", "STUDIO"]
 /** letters drawn as their pixel glyphs: the A, and the S and O of STUDIO */
 const PIXEL_AT: [number[], number[]] = [[1], [0, 5]]
-const FULL_SRC = "/video/work-full.mp4"
+
+/** Which letters are drawn as pixel glyphs (only A, S and O have them): word one's A, word two's S and O. */
+function pixelLetters(w: [string, string]): [number[], number[]] {
+  const one = w[0].indexOf("A")
+  const s = w[1].indexOf("S")
+  const o = w[1].lastIndexOf("O")
+  return [one >= 0 ? [one] : [], [s, o].filter((i) => i >= 0)]
+}
 /** the reel loops its first seconds while it is part of the page */
 const LOOP_END = 20
+/** a card is the shape of a Short (9:16) */
+const CARD_ASPECT = 9 / 16
 /** screens of scrolling for the reel to grow, then to hold full screen */
 const GROW = 2
 /**
- * Screens of scrolling past the section's top in which nothing moves. Scroll
- * momentum from the hero spends itself here, so the heading never drifts out
- * of alignment by accident; the page also settles back onto the section.
+ * Screens of scrolling past the turn's end in which nothing moves yet: the
+ * page settles back onto the section if it comes to rest in here.
  */
-const HOLD = 0.35
+const HOLD = 0.1
 /** the cat's canvas is this much larger than the cat (room for its bob); must match cat3d.ts */
 const CAT_FRAME = 1.15
 /** screens of scrolling per card */
@@ -46,7 +58,12 @@ const CARD_LEAD = 1.25
 const CAT_REST = -30 * (Math.PI / 180)
 const CAT_HOVER = 30 * (Math.PI / 180)
 
+/** the depth camera's vanishing points, in screens from the top: below (arrivals) and above (exits, as the hero's turn) */
+const VP_IN = 1.9
+const VP_OUT = -1.15
+
 const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x))
+const smooth = (t: number) => t * t * (3 - 2 * t)
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 const inOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
 const outCubic = (t: number) => 1 - Math.pow(1 - t, 3)
@@ -60,8 +77,12 @@ const lerpRect = (a: ReelRect, b: ReelRect, t: number): ReelRect => ({
 
 export interface WorkOptions {
   lenis: Lenis
-  /** hands the section the page's scroll gate (return false: the gesture is taken) */
+  /** hands the section the page's scroll gate (it may shorten a gesture; false: take it) */
   setScrollGate: (g: (e: { deltaY: number; event: Event }) => boolean) => void
+  /** the hero's turn: how far the hero has turned away (0..1) and where it ends */
+  turn: Turn
+  /** the cat model's bytes, already fetched by the loader (null: fetch it here) */
+  catModel?: ArrayBuffer | null
   /** where the cat stands in the hero (it travels from there to the section's corner) */
   catSlot: HTMLElement
   /** the reel or a card has taken the whole screen (the page's own canvas steps aside) */
@@ -72,7 +93,7 @@ export function initWork(opts: WorkOptions) {
   const found = document.querySelector<HTMLElement>(".work")
   if (!found) return null
   const root: HTMLElement = found
-  const { lenis } = opts
+  const { lenis, turn } = opts
   const q = <T extends Element = HTMLElement>(s: string, from: ParentNode = root) => from.querySelector(s) as T
   const html = document.documentElement
 
@@ -88,22 +109,21 @@ export function initWork(opts: WorkOptions) {
   const bar = q(".work__bar")
   const barIn = q(".work__bar-in")
   const cardsWrap = q(".work__cards")
-  const deck = Array.from(root.querySelectorAll<HTMLButtonElement>(".card"))
+  const deck = Array.from(root.querySelectorAll<HTMLElement>(".card"))
   const counter = q(".work__count-n")
-  const nextBtn = q<HTMLButtonElement>(".work__next")
+  const cardsText = q(".work__cards-text")
   const cursor = document.querySelector<HTMLElement>(".work-cursor")!
   const catCanvas = document.querySelector<HTMLCanvasElement>(".work-cat")!
   const player = new Player(document.querySelector<HTMLElement>(".player")!)
-  const cardplay = document.querySelector<HTMLElement>(".cardplay")!
-  const cardStill = q<HTMLCanvasElement>(".cardplay__still", cardplay)
-  const cardFilm = q<HTMLVideoElement>(".cardplay__video", cardplay)
 
   const poster = new Image()
   poster.decoding = "async"
   poster.src = "/video/work-poster.webp"
 
   // medium, thickened a hair by a text stroke (see title.ts): weight without heaviness
-  const title = new Title([q(".wt--ink"), dif], WORDS, PIXEL_AT, 100)
+  const named = (root.dataset.words || "").trim().split(/\s+/)
+  const words: [string, string] = named.length === 2 && named[0] && named[1] ? [named[0].toUpperCase(), named[1].toUpperCase()] : WORDS
+  const title = new Title([q(".wt--ink"), dif], words, words === WORDS ? PIXEL_AT : pixelLetters(words), 100)
   const gl = new VideoGL(glCanvas, reel, poster)
   const coarse = matchMedia("(pointer: coarse)").matches
   if (coarse) root.classList.add("is-touch")
@@ -111,7 +131,6 @@ export function initWork(opts: WorkOptions) {
   // icons
   cursor.innerHTML = pixelSvg(ICONS.open, "pxi")
   chip.innerHTML = pixelSvg(ICONS.open, "pxi")
-  q(".work__next-chip").innerHTML = pixelSvg(ICONS.open, "pxi")
   root.querySelectorAll(".work__tag-icon").forEach((el) => (el.innerHTML = pixelSvg(ICONS.tag, "pxi")))
   root.querySelectorAll(".work__sq").forEach((el) => (el.innerHTML = pixelSvg(ICONS.square, "pxi")))
 
@@ -137,6 +156,10 @@ export function initWork(opts: WorkOptions) {
   let cardW = 300
   let cardH = 420
   let barH = 40
+  /** the blurb's centre at rest, in the stage's (screen) px */
+  let blurbC = { x: 0, y: 0 }
+  let lastBarTf = "-"
+  let lastCtTf = "-"
   const dpr = () => Math.min(window.devicePixelRatio || 1, 1.5)
   let cat: Cat3D | null = null
   let catBase = 100
@@ -145,21 +168,10 @@ export function initWork(opts: WorkOptions) {
   const slamPrev = { x: -9999, y: -9999, on: false }
   /** where the hero cat is on screen (for clicks and its backdrop) */
   let catHero = { x: 0, y: 0, s: 0, on: false }
-  /** 0 whole .. 1 burnt away: the hero cat (runs on time, see flipDown) */
+  /** 0 whole .. 1 burnt away: the hero cat's entrance (the turn burns it on top of this) */
   const heroCat = { out: 0 }
-  /** the page turning between the hero and the Works section */
-  let flip: "none" | "down" | "up" = "none"
-  /** while leaving for the hero, the corner cat burns away before the page moves */
-  let hideWorkCat = false
-  /** seconds for the cat to burn away or burn back in */
+  /** seconds for the cat to burn in on the hero's entrance */
   const BURN_TIME = 1.4
-  /**
-   * seconds for the page to rise into the section. It starts when the cat is
-   * three quarters gone and glides on an even ease, so the screen of travel
-   * reads as one slow, controlled move rather than a jump.
-   */
-  const TURN_DOWN = 1.3
-  const turnEase = (t: number) => (1 - Math.cos(Math.PI * t)) / 2
   let catRes = 0
   const catDpr = Math.min(window.devicePixelRatio || 1, 1.25)
   const scrollHint = document.querySelector<HTMLElement>(".hero__scroll")
@@ -232,6 +244,10 @@ export function initWork(opts: WorkOptions) {
       exitReach = capTop2 + capH + f * 0.4 + H * 0.04
     }
     title.place(f, x1, y1, x2, y2)
+    blurbC = {
+      x: parseFloat(blurb.style.left) + blurb.offsetWidth / 2,
+      y: parseFloat(blurb.style.top) + blurb.offsetHeight / 2,
+    }
     dif.style.width = `${W}px`
     dif.style.height = `${H}px`
     full = { x: 0, y: 0, w: W, h: H, r: 0 }
@@ -242,8 +258,8 @@ export function initWork(opts: WorkOptions) {
     dock = { x: W - g - ds, y: Math.max(8, g * 0.9), s: ds }
     pixSize = narrow ? 14 : clamp(W * 0.012, 14, 26)
     // a card at full size: about 78% of the screen tall
-    cardH = Math.min(H * 0.78, (W * (narrow ? 0.82 : 0.5)) / 0.72)
-    cardW = cardH * 0.72
+    cardH = Math.min(H * 0.78, (W * (narrow ? 0.82 : 0.5)) / CARD_ASPECT)
+    cardW = cardH * CARD_ASPECT
     root.style.setProperty("--cw", `${cardW}px`)
     barH = barIn.offsetHeight || 40
     gl.resize(W, H, dpr())
@@ -272,17 +288,9 @@ export function initWork(opts: WorkOptions) {
   let time = 0
   let lastRect: ReelRect = frame
   let stageTop = 0
-  let pxCard: HTMLButtonElement | null = null
   /** the reel full screen as the player: zoom 0..1 from `from`, brightness for the fade through black */
   const cinema = { on: false, zoom: 0, bright: 1, from: frame as ReelRect }
-  let cardOpen = false
 
-  let lastScrollAt = 0
-  let settleArmed = false
-  lenis.on("scroll", () => {
-    lastScrollAt = performance.now()
-    settleArmed = true
-  })
   window.addEventListener("pointerdown", (e) => {
     if (!catHero.on || !cat) return
     const dx = catHero.x - e.clientX
@@ -305,7 +313,7 @@ export function initWork(opts: WorkOptions) {
 
   /** the reel's rect while it arrives: up from below, then into its frame */
   function flyRect(): ReelRect {
-    if (intro.done) return frame
+    if (intro.p >= 1) return frame
     const p = intro.p
     const mid: ReelRect = { x: (W - pre.w) / 2, y: H * 0.52 - pre.h / 2, w: pre.w, h: pre.h, r: pre.r }
     if (p < 0.38) return lerpRect(pre, mid, outCubic(p / 0.38))
@@ -317,34 +325,25 @@ export function initWork(opts: WorkOptions) {
   }
 
   /**
-   * The first arrival is never skipped: the page settles on the section and
-   * holds still until the heading has landed, however hard it was scrolled.
+   * The section's arrival. Where the reel is comes from the turn (scrubbed, see
+   * tick); what plays on its own clock is only the flicker of the type and the
+   * cat's spin, which never hold the page.
    */
-  function startIntro(lock: boolean, fromHero = false) {
+  function startIntro() {
     if (intro.started) return
     intro.started = true
     loadMedia()
     playReel()
-    if (lock) {
-      lenis.stop()
-      const target = Math.round(window.scrollY + root.getBoundingClientRect().top)
-      lenis.scrollTo(target, fromHero ? { duration: TURN_DOWN, easing: turnEase, force: true } : { duration: 0.85, easing: outCubic, force: true })
-    }
-    const tl = gsap.timeline({
-      // from the hero the page is still on its way: the heading starts as the
-      // section is settling into place
-      delay: fromHero ? TURN_DOWN * 0.85 : 0,
-      onComplete: () => {
-        intro.done = true
-        if (flip === "down") flip = "none"
-        if (lock) lenis.start()
-      },
-    })
-    tl.to(intro, { p: 1, duration: 1.45, ease: "none" }, 0)
-    title.flickerIn(tl, 0.8, 0.5)
-    flickerWords(tl, blurbWords, 1.15, 0.5)
-    flickerWords(tl, barWords, 0.95, 0.6)
-    tl.call(() => spinCat(), [], 0.85)
+  }
+  let flickered = false
+  function flickerIn() {
+    if (flickered) return
+    flickered = true
+    const tl = gsap.timeline({ onComplete: () => void (intro.done = true) })
+    title.flickerIn(tl, 0, 0.5)
+    flickerWords(tl, blurbWords, 0.35, 0.5)
+    flickerWords(tl, barWords, 0.15, 0.6)
+    tl.call(() => spinCat(), [], 0.05)
   }
 
   function spinCat() {
@@ -369,7 +368,7 @@ export function initWork(opts: WorkOptions) {
       .then(({ Cat3D }) => {
         cat = new Cat3D(catCanvas)
         cat.setSize(catRes)
-        return cat.load("/models/cat.glb")
+        return cat.load(opts.catModel ?? "/models/cat.glb")
       })
       .then(() => {
         root.classList.add("has-cat")
@@ -401,7 +400,7 @@ export function initWork(opts: WorkOptions) {
   }
 
   function openReel() {
-    if (cinema.on || cardOpen || !intro.started) return
+    if (cinema.on || !intro.started) return
     cinema.on = true
     cinema.from = { ...lastRect, y: lastRect.y + stageTop }
     cinema.zoom = 0
@@ -452,279 +451,135 @@ export function initWork(opts: WorkOptions) {
       .to(cinema, { bright: 1, duration: 0.6, ease: "power1.out" }, 0.5)
   }
 
-  // ---------- a card becomes the player ----------
-  function openCard(card: HTMLButtonElement) {
-    if (cinema.on || cardOpen) return
-    cardOpen = true
-    const v = card.querySelector("video")!
-    const b = card.getBoundingClientRect()
-    // the card's own current frame, cover-fitted to the screen, carries the zoom
-    cardStill.width = Math.round(window.innerWidth)
-    cardStill.height = Math.round(window.innerHeight)
-    const ctx = cardStill.getContext("2d")!
-    ctx.fillStyle = "#000"
-    ctx.fillRect(0, 0, cardStill.width, cardStill.height)
-    if (v.readyState >= 2) {
-      const s = Math.max(cardStill.width / v.videoWidth, cardStill.height / v.videoHeight)
-      ctx.drawImage(v, (cardStill.width - v.videoWidth * s) / 2, (cardStill.height - v.videoHeight * s) / 2, v.videoWidth * s, v.videoHeight * s)
-    }
-    v.pause()
-    if (cardFilm.getAttribute("src") !== FULL_SRC) {
-      cardFilm.src = FULL_SRC
-      cardFilm.preload = "auto"
-    }
-    cardFilm.muted = false
-    cardFilm.volume = 1
-    cardFilm.pause()
-    gsap.set(cardFilm, { opacity: 0 })
-    gsap.set(cardStill, { opacity: 1 })
-    lenis.stop()
-    setCinema(true)
-    cardplay.hidden = false
-    const clip = { p: 0 }
-    const setClip = () => {
-      const k = 1 - inOut(clip.p)
-      const t = b.top * k
-      const l = b.left * k
-      const r = (window.innerWidth - b.right) * k
-      const bt = (window.innerHeight - b.bottom) * k
-      cardplay.style.clipPath = `inset(${t.toFixed(1)}px ${r.toFixed(1)}px ${bt.toFixed(1)}px ${l.toFixed(1)}px round ${(12 * k).toFixed(1)}px)`
-    }
-    setClip()
-    // load the film in the user's gesture so it may play with sound later
-    cardFilm.play().then(() => cardFilm.pause()).catch(() => {})
-    gsap
-      .timeline()
-      .to(clip, { p: 1, duration: 1.05, ease: "none", onUpdate: setClip }, 0)
-      .to(cardStill, { opacity: 0, duration: 0.5, ease: "power1.in" }, 0.7)
-      .call(() => {
-        cardFilm.pause()
-        cardFilm.currentTime = 0
-      }, [], 1.25)
-      .call(() => {
-        cardFilm.play().catch(() => {})
-        player.attach(cardFilm, card, () => closeCard(b))
-      }, [], 2.25)
-      .to(cardFilm, { opacity: 1, duration: 1.8, ease: "power1.inOut" }, 2.25)
-  }
-
-  function closeCard(b: DOMRect) {
-    player.detach()
-    const clip = { p: 1 }
-    const setClip = () => {
-      const k = 1 - inOut(clip.p)
-      cardplay.style.clipPath = `inset(${(b.top * k).toFixed(1)}px ${((window.innerWidth - b.right) * k).toFixed(1)}px ${((window.innerHeight - b.bottom) * k).toFixed(1)}px ${(b.left * k).toFixed(1)}px round ${(12 * k).toFixed(1)}px)`
-    }
-    gsap
-      .timeline({
-        onComplete: () => {
-          cardFilm.pause()
-          cardplay.hidden = true
-          cardOpen = false
-          setCinema(false)
-          lenis.start()
-        },
-      })
-      .to(cardFilm, { opacity: 0, duration: 0.35 }, 0)
-      .to(cardStill, { opacity: 1, duration: 0.5 }, 0.3)
-      .to(clip, { p: 0, duration: 0.95, ease: "none", onUpdate: setClip }, 0.4)
-  }
-
   hit.addEventListener("click", openReel)
-  deck.forEach((card) => card.addEventListener("click", () => openCard(card)))
-  // the small card opens the main reel: up to its section, then the film
-  nextBtn.addEventListener("click", () => {
-    if (cinema.on || cardOpen) return
-    const target = Math.round(window.scrollY + root.getBoundingClientRect().top)
-    lenis.scrollTo(target, { duration: 1.4, easing: inOut, lock: true, force: true, onComplete: () => openReel() })
-  })
-  const miniCanvas = q<HTMLCanvasElement>("canvas", nextBtn)
-  function drawMini() {
-    const bw = nextBtn.clientWidth
-    const bh = nextBtn.clientHeight
-    const d = Math.min(window.devicePixelRatio || 1, 2)
-    const cw = Math.round(bw * d)
-    const chh = Math.round(bh * d)
-    if (miniCanvas.width !== cw) miniCanvas.width = cw
-    if (miniCanvas.height !== chh) miniCanvas.height = chh
-    const vw = reel.videoWidth
-    const vh = reel.videoHeight
-    if (!vw || !vh) return
-    const s = Math.max(cw / vw, chh / vh)
-    const ctx = miniCanvas.getContext("2d")!
-    ctx.drawImage(reel, (vw - cw / s) / 2, (vh - chh / s) / 2, cw / s, chh / s, 0, 0, cw, chh)
-  }
 
-  // ---------- cards: lazy sources, pixel overlay ----------
-  const cardVideos = deck.map((c) => c.querySelector("video")!)
-  const ensureSrc = (v: HTMLVideoElement) => {
-    if (!v.getAttribute("src") && v.dataset.src) {
-      v.src = v.dataset.src
-      v.preload = "auto"
+  // ---------- cards: their films, and their thumbnails until the film plays ----------
+  const films = new CardFilms(deck)
+  // a video with no portrait thumbnail (not a Short) falls back to the standard one;
+  // YouTube answers a missing size with a 120×90 grey placeholder or an error
+  deck.forEach((card) => {
+    const img = card.querySelector("img")
+    if (!img) return
+    const swap = () => {
+      const fb = img.dataset.fallback
+      if (!fb) return
+      delete img.dataset.fallback
+      img.src = fb
     }
-  }
-  function drawPixelCard(card: HTMLButtonElement) {
-    const v = card.querySelector("video")!
-    const cv = card.querySelector("canvas")!
-    if (v.readyState < 2) return
-    const bw = card.offsetWidth
-    const bh = card.offsetHeight
-    const cell = narrow ? 12 : 16
-    const cw = Math.max(2, Math.round(bw / cell))
-    const chh = Math.max(2, Math.round(bh / cell))
-    if (cv.width !== cw) cv.width = cw
-    if (cv.height !== chh) cv.height = chh
-    const ctx = cv.getContext("2d")!
-    const vw = v.videoWidth
-    const vh = v.videoHeight
-    const s = Math.max(bw / vw, bh / vh)
-    const sw = bw / s
-    const sh = bh / s
-    ctx.imageSmoothingEnabled = true
-    ctx.drawImage(v, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, cw, chh)
-  }
+    img.addEventListener("error", swap)
+    img.addEventListener("load", () => img.naturalWidth <= 120 && swap())
+  })
 
-  /**
-   * Leaving the hero. The first scroll down stops the page; a heat wave burns
-   * the cat away (bottom left to top right, about half a second); then the
-   * page carries itself to the Works section.
-   */
-  function flipDown() {
-    flip = "down"
-    lenis.stop()
-    gsap.to(heroCat, { out: 1, duration: BURN_TIME, ease: "sine.inOut" })
-    // the section starts coming up when the cat is three quarters gone, and
-    // glides into place
-    gsap.delayedCall(BURN_TIME * 0.75, () => {
-      if (!intro.started) return startIntro(true, true)
-      const target = Math.round(window.scrollY + root.getBoundingClientRect().top)
-      lenis.scrollTo(target, {
-        duration: TURN_DOWN,
-        easing: turnEase,
-        force: true,
-        onComplete: () => {
-          flip = "none"
-          lenis.start()
-        },
-      })
-    })
-  }
-
-  /** seconds for the page to glide back up to the hero */
-  const TURN_UP = 1.1
-  /**
-   * Back to the hero, quicker than the way down but with the same overlapping
-   * glide: the corner cat burns away (0.7 s); when it is three quarters gone
-   * the page starts rising on the even sine ease; as the hero settles (75% of
-   * the glide) the hero cat starts burning back in. The page takes input again
-   * once the cat is half formed.
-   */
-  function flipUp() {
-    flip = "up"
-    lenis.stop()
-    hideWorkCat = true
-    const corner = BURN_TIME * 0.5
-    gsap.delayedCall(corner * 0.75, () => {
-      lenis.scrollTo(0, {
-        duration: TURN_UP,
-        easing: turnEase,
-        force: true,
-        onComplete: () => (hideWorkCat = false),
-      })
-      gsap.delayedCall(TURN_UP * 0.75, () => {
-        gsap.to(heroCat, {
-          out: 0,
-          duration: 0.9,
-          ease: "sine.inOut",
-          onUpdate: () => {
-            if (flip === "up" && heroCat.out < 0.5) {
-              flip = "none"
-              lenis.start()
-            }
-          },
-        })
-      })
-    })
-  }
-
-  // ---------- the deck: one gesture, one card ----------
-  // Inside the cards section every wheel or touch gesture moves the deck by
-  // exactly one card. The gesture is taken at the input (the page itself never
-  // scrolls inside the deck), the move is one eased glide, and the rest of that
-  // gesture (a trackpad's long inertia tail) is ignored, so one flick is always
-  // one card. Past the last card, or above the first, the page scrolls freely.
-  const STEP_TIME = 1.0
-  const easeStep = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2)
-  const deckState = { moving: false, lastEventAt: 0, gestureSpent: false }
-
-  /** Fractional deck position now: 0 = card 0 at rest, 1 = card 1 at rest… */
-  const deckPos = () => (H - cardsWrap.getBoundingClientRect().top) / (H * CARD_UNIT) - CARD_LEAD
+  // ---------- resting places: one gesture, one step ----------
+  // The page rests at the top (the hero), where the turn ends (the Works
+  // section in place) and at each card. Between neighbouring resting places
+  // the page follows the hand exactly (wheel, trackpad or finger, all through
+  // Lenis); two rules keep it from feeling loose:
+  //  - leash: one gesture never carries the page past the next resting place
+  //    in its direction (a hard flick still lands on the next card, not three
+  //    further on); a trackpad's inertia tail just runs out against it;
+  //  - settle: when the hand lets go between two resting places of a snapping
+  //    stretch (the turn, the cards), the page eases on to the next one in the
+  //    direction it was moved, or back if it barely moved. It is a change of
+  //    target for the same smoothing, so it never starts or stops abruptly,
+  //    and any new input takes over at once.
+  // The stretch where the reel grows is free: it rests wherever it is left.
+  const N_CARDS = deck.length
   /** Page scroll at which card i rests. */
   const restY = (i: number) => Math.round(window.scrollY + cardsWrap.getBoundingClientRect().top - H + (CARD_LEAD + i) * H * CARD_UNIT)
-
-  function goToCard(i: number) {
-    deckState.moving = true
-    lenis.scrollTo(restY(i), {
-      duration: STEP_TIME,
-      easing: easeStep,
-      lock: true,
-      force: true,
-      onComplete: () => (deckState.moving = false),
-    })
+  /** resting places, top to bottom, and whether the stretch below each one snaps */
+  function rests(): { y: number; snapBelow: boolean }[] {
+    const r = [
+      { y: 0, snapBelow: true },
+      { y: turn.end, snapBelow: false },
+    ]
+    for (let i = 0; i < N_CARDS; i++) r.push({ y: restY(i), snapBelow: i < N_CARDS - 1 })
+    return r
   }
+  const gesture = { from: 0, lo: -Infinity, hi: Infinity, lastAt: 0, lastDy: 0, armed: false }
 
-  /** The deck's share of the scroll gate: true if it took the gesture. */
-  function deckGesture(deltaY: number) {
-    const N = deck.length
-    const f = deckPos()
-    // the deck owns the scroll from just before card 0 to just after the last card
-    if (f < -0.62 || f > N - 1 + 0.5) return false
-    const down = deltaY > 0
-    const now = performance.now()
-    const quiet = now - deckState.lastEventAt
-    deckState.lastEventAt = now
-    if (deckState.moving) return true
-    // the rest of a gesture that already moved a card is spent (so a flick that
-    // lands on the first or last card never carries on out of the deck)
-    if (deckState.gestureSpent && quiet < 180) return true
-    deckState.gestureSpent = false
-    // Leaving is decided by direction alone: at or above the first card going
-    // up, the page goes back to the reel; at or past the last going down, it
-    // goes on. (Checking only a small band around card 0 meant the first few
-    // pixels of the way up counted as "arriving from the reel" and snapped the
-    // page back to card 0, so the cards could never be left upward.)
-    if (down && f >= N - 1 - 0.02) return false
-    if (!down && f <= 0.02) return false
-    if (Math.abs(deltaY) < 1.5) return true
-    const from = Math.round(clamp(f, 0, N - 1))
-    let to = down ? Math.floor(f + 0.02) + 1 : Math.ceil(f - 0.02) - 1
-    if (down && f < -0.02) to = 0 // arriving from the reel: land on the first card
-    if (!down && f > N - 1 + 0.02) to = N - 1 // arriving from below: land on the last card
-    to = clamp(to, 0, N - 1)
-    if (to === from && Math.abs(f - from) < 0.02) return true
-    deckState.gestureSpent = true
-    goToCard(to)
-    return true
-  }
+  /** where a settle is gliding to (Lenis reports a programmatic glide's target as where it is now) */
+  let settleTo: number | null = null
+  /** Where the page is headed: a settle's resting place while it glides, else Lenis' target. */
+  const headed = () => (settleTo !== null && lenis.isScrolling === "smooth" ? settleTo : lenis.targetScroll)
 
-  // the page's scroll gate: the page turn (hero ⇄ section) and the deck
-  opts.setScrollGate(({ deltaY, event }) => {
-    // a touch starting (no distance yet) is never taken: taps must stay taps
-    if (cinema.on || cardOpen || deltaY === 0) return true
-    let taken = false
-    if (flip !== "none") taken = true
-    else {
-      const top = root.getBoundingClientRect().top
-      if (deltaY > 0 && window.scrollY < 2 && heroCat.out < 0.5) {
-        flipDown()
-        taken = true
-      } else if (deltaY < 0 && Math.abs(top) < 2 && intro.done) {
-        flipUp()
-        taken = true
-      } else if (intro.done) taken = deckGesture(deltaY)
+  /** A new gesture starts from where the page is headed: its leash is the resting places around that. */
+  function startGesture() {
+    const x = headed()
+    settleTo = null
+    const R = rests()
+    let lo = -Infinity
+    let hi = Infinity
+    for (const r of R) {
+      if (r.y < x - 2) lo = r.y
+      if (r.y > x + 2 && hi === Infinity) hi = r.y
     }
-    if (taken && event.cancelable) event.preventDefault()
-    return !taken
+    gesture.from = x
+    gesture.lo = lo
+    gesture.hi = hi
+  }
+
+  /** Where the page should come to rest, or null to leave it where it is. */
+  function settleTarget(): number | null {
+    const x = lenis.targetScroll
+    const R = rests()
+    for (let i = 0; i < R.length - 1; i++) {
+      const a = R[i].y
+      const b = R[i + 1].y
+      if (x <= a + 1 || x >= b - 1) continue
+      if (!R[i].snapBelow) {
+        // the free stretch: only the short hold just past the turn's end snaps back
+        if (i === 1 && x < a + HOLD * H) return a
+        return null
+      }
+      const moved = x - gesture.from
+      const L = b - a
+      if (moved > L * 0.06) return b
+      if (moved < -L * 0.06) return a
+      return x - a < b - x ? a : b
+    }
+    return null
+  }
+
+  // the page's scroll gate: every wheel and touch event passes through here first
+  opts.setScrollGate((e) => {
+    if (cinema.on) return true
+    const ev = e.event
+    const now = performance.now()
+    const dy = e.deltaY
+    // a new gesture: a finger landing, or a wheel after a pause, or a fresh
+    // flick rising out of the last one's inertia tail
+    const fresh =
+      ev.type === "touchstart" ||
+      (ev.type === "wheel" && (now - gesture.lastAt > 160 || Math.abs(dy) > Math.abs(gesture.lastDy) * 2.5 + 8))
+    if (fresh) startGesture()
+    gesture.lastAt = now
+    gesture.lastDy = dy
+    gesture.armed = true
+    if (ev.type === "touchstart" || dy === 0) return true
+    const at = lenis.targetScroll
+    if (ev.type === "touchend") {
+      // letting go: Lenis throws the page on with the finger's speed; the throw
+      // stops at the leash
+      const to = at + lenis.velocity * (lenis.options.touchInertiaMultiplier ?? 35)
+      if (to > gesture.hi || to < gesture.lo) {
+        settleTo = clamp(to, gesture.lo, gesture.hi)
+        lenis.scrollTo(settleTo, { lerp: lenis.options.syncTouchLerp ?? 0.075 })
+        return false
+      }
+      return true
+    }
+    if (at + dy > gesture.hi) e.deltaY = Math.max(0, gesture.hi - at)
+    else if (at + dy < gesture.lo) e.deltaY = Math.min(0, gesture.lo - at)
+    // the gesture has reached its resting place: the page must not scroll natively either
+    if (e.deltaY === 0 && ev.cancelable) ev.preventDefault()
+    return true
+  })
+  // keys scroll the page natively; a key also counts as a gesture to settle after
+  window.addEventListener("keydown", () => {
+    startGesture()
+    gesture.lastAt = performance.now()
+    gesture.armed = true
   })
 
   // ---------- the frame loop ----------
@@ -735,45 +590,62 @@ export function initWork(opts: WorkOptions) {
     time += dt
 
     // ---- reads ----
-    const rr = root.getBoundingClientRect()
-    const ir = introWrap.getBoundingClientRect()
+    // The section starts at the top of the page, under the hero; it counts as
+    // "arrived" where the turn ends. rr / ir are where it would be if it began
+    // there (so the reel's growth and the rest read as before); the real boxes
+    // place the pinned layers.
+    const turnEnd = turn.end
+    const rrReal = root.getBoundingClientRect()
+    const irReal = introWrap.getBoundingClientRect()
+    const rr = { top: rrReal.top + turnEnd, bottom: rrReal.bottom }
+    const ir = { top: irReal.top + turnEnd, bottom: irReal.bottom }
+    const tt = turn.t
     const cardsR = cardsWrap.getBoundingClientRect()
     const slotR = opts.catSlot.getBoundingClientRect()
-    const near = rr.top < H * 1.1 && rr.bottom > -H * 0.1
+    const near = rrReal.top < H * 1.1 && rr.bottom > -H * 0.1
     let onHit = false
-    let onCard: HTMLButtonElement | null = null
-    if (near && ptr.in && !coarse && !cinema.on && !cardOpen) {
+    let onCard: HTMLElement | null = null
+    if (near && ptr.in && !coarse && !cinema.on) {
       const el = document.elementFromPoint(ptr.x, ptr.y)
       onHit = !!el?.closest(".work__hit") && intro.started
-      onCard = (el?.closest(".card") as HTMLButtonElement) || null
+      onCard = (el?.closest(".card") as HTMLElement) || null
     }
 
     // ---- writes ----
     html.classList.toggle("in-work", rr.top < 70 && rr.bottom > 70)
+    // the menu button shows once the heading has gone (the bottom row's links cover the first screen)
+    html.classList.toggle("show-menu", tt >= 1 && -ir.top > H * (HOLD + GROW * 0.45))
 
     // phase A progress (after the hold), shared by the cat and the section
-    stageTop = Math.min(Math.max(ir.top, 0), ir.bottom - H)
+    stageTop = Math.min(Math.max(irReal.top, 0), irReal.bottom - H)
     const p = clamp((-ir.top - HOLD * H) / (H * GROW))
 
-    // ---- the cat ----
-    // It never travels between sections. In the hero it stands in its place;
-    // leaving, a heat wave burns it away before the page moves. Once the Works
-    // section is in place it burns back in at the section's corner (and later
-    // climbs to the logo's place). Going back up reverses both.
-    // the page turn between the hero and the section (see flipDown / flipUp)
-    const secTop = window.scrollY + rr.top
-    if (flip === "none" && !cinema.on && !cardOpen && !lenis.isStopped) {
-      const between = window.scrollY > 2 && window.scrollY < secTop - 2
-      if (between && lenis.direction > 0 && heroCat.out < 0.5) flipDown()
-      else if (between && lenis.direction < 0 && intro.done) flipUp()
+    // ---- depth: the same camera as the hero's turn ----
+    // Things arrive rising out of the depth below (small, low, converging on a
+    // point under the screen, they grow and climb into place) and leave rising
+    // away into the depth above (toward the hero's vanishing point). `k` is
+    // how near a piece is: nearer pieces travel further for the same scroll.
+    // The section arrives with the turn's last 70%, landing exactly as it ends.
+    const arrive = tt >= 1 ? 0 : 1 - smooth(clamp((tt - 0.3) / 0.7))
+    const depthAt = (k: number, leave: number) =>
+      arrive > 0
+        ? { s: 1 / (1 + k * arrive), vx: W / 2, vy: VP_IN * H }
+        : { s: 1 / (1 + k * leave), vx: W / 2, vy: VP_OUT * H }
+    /** transform for a box centred at (cx, cy) placed at depth d, after moving it by (mx, my) */
+    const depthTf = (d: { s: number; vx: number; vy: number }, cx: number, cy: number, mx = 0, my = 0) => {
+      const x = d.vx + (cx + mx - d.vx) * d.s - cx
+      const y = d.vy + (cy + my - d.vy) * d.s - cy
+      return d.s > 0.9999 && !mx && !my ? "" : `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(${d.s.toFixed(4)})`
     }
-    // back at the top by any road (a key, a link) and not mid-turn: the cat forms again
-    if (flip === "none" && window.scrollY < 4 && heroCat.out > 0.001 && !gsap.isTweening(heroCat))
-      gsap.to(heroCat, { out: 0, duration: BURN_TIME, ease: "sine.inOut" })
-    const heroOut = heroCat.out
-    const wantWork = intro.started && rr.top < H * 0.35 && !hideWorkCat ? 1 : 0
-    // the Works appearance plays at the same unhurried pace once the section is in place
-    workCat = clamp(workCat + (wantWork ? dt / BURN_TIME : -dt / (hideWorkCat ? BURN_TIME * 0.5 : BURN_TIME)))
+
+    // ---- the cat ----
+    // It never travels between sections. In the hero it stands in its place
+    // and rises away with the hero, burning away as it goes (the first 55% of
+    // the turn); it burns back in at the section's corner as the turn ends
+    // (later it climbs to the logo's place). All of it follows the scroll, so
+    // scrolling back plays it backwards.
+    const heroOut = Math.max(heroCat.out, clamp(tt / 0.55))
+    workCat = tt >= 1 ? 1 : clamp((tt - 0.62) / 0.38)
     const inHero = heroOut < 0.999
     let ccx: number
     let ccy: number
@@ -788,10 +660,17 @@ export function initWork(opts: WorkOptions) {
       ccx = lerp(cat0.x + cat0.s / 2, dock.x + dock.s / 2, ec)
       ccy = lerp(cat0.y + stageTop + cat0.s / 2, dock.y + endLift + dock.s / 2, ec)
       cs = lerp(cat0.s, dock.s, ec)
+      if (arrive > 0) {
+        // (nearest of the section's pieces: it comes from furthest)
+        const d = depthAt(1.3, 0)
+        ccx = d.vx + (ccx - d.vx) * d.s
+        ccy = d.vy + (ccy - d.vy) * d.s
+        cs *= d.s
+      }
     }
     const dissolve = inHero ? heroOut : 1 - inOut(workCat)
     let onCat = false
-    if (ptr.in && !coarse && !cinema.on && !cardOpen && dissolve < 0.5) {
+    if (ptr.in && !coarse && !cinema.on && dissolve < 0.5) {
       const r = cs * 0.38
       onCat = Math.abs(ptr.x - ccx) < r && Math.abs(ptr.y - ccy) < r * 1.1
     }
@@ -806,7 +685,7 @@ export function initWork(opts: WorkOptions) {
     slamPrev.y = ptr.y
     slamPrev.on = onCat
     catHero = { x: ccx, y: ccy, s: cs, on: inHero && dissolve < 0.5 }
-    const catOn = !!cat?.ready && catShow.v > 0.001 && dissolve < 0.999 && ccy - cs < H && ccy + cs > 0 && !cinema.on && !cardOpen
+    const catOn = !!cat?.ready && catShow.v > 0.001 && dissolve < 0.999 && ccy - cs < H && ccy + cs > 0 && !cinema.on
     catCanvas.style.visibility = catOn ? "visible" : "hidden"
     if (catOn && cat) {
       const half = (catBase * CAT_FRAME) / 2
@@ -830,12 +709,14 @@ export function initWork(opts: WorkOptions) {
 
     if (scrollHint) scrollHint.style.opacity = String(1 - clamp(window.scrollY / (H * 0.18)))
 
-    // ---- settle: a scroll that comes to rest just past (or just short of) the
-    // section's top lands on it exactly, so the section always sits in place
-    if (settleArmed && performance.now() - lastScrollAt > 220 && intro.done && !cinema.on && !cardOpen && !lenis.isStopped) {
-      settleArmed = false
-      if (rr.top < -1 && rr.top > -HOLD * H)
-        lenis.scrollTo(Math.round(window.scrollY + rr.top), { duration: 0.65, easing: outCubic })
+    // ---- settle: the hand has let go between two resting places ----
+    if (gesture.armed && performance.now() - gesture.lastAt > 110 && !lenis.isTouching && !cinema.on && !lenis.isStopped) {
+      gesture.armed = false
+      const to = settleTarget()
+      if (to !== null && Math.abs(to - lenis.targetScroll) > 0.5) {
+        settleTo = to
+        lenis.scrollTo(to, { lerp: 0.055 })
+      }
     }
 
     if (!near && !cinema.on) {
@@ -843,8 +724,12 @@ export function initWork(opts: WorkOptions) {
       cursor.style.opacity = "0"
       return
     }
-    if (!intro.started && rr.top < H * 0.6) startIntro(rr.top > -H * 0.3)
-    if (!mediaLoaded && rr.top < H * 1.05) loadMedia()
+    // the arrival follows the turn: the reel card starts rising a quarter of
+    // the way in and lands in its frame as the turn ends; the type flickers in
+    // once the section is mostly uncovered
+    if (!intro.started && tt > 0) startIntro()
+    intro.p = clamp((tt - 0.25) / 0.75)
+    if (tt > 0.6) flickerIn()
 
     // the reel loops its opening while it is part of the page
     if (!cinema.on && reel.currentTime >= LOOP_END) reel.currentTime = 0
@@ -857,10 +742,14 @@ export function initWork(opts: WorkOptions) {
 
     // heading: the second word climbs onto the first word's row, then both leave
     const conv = narrow ? 0 : inOut(clamp(p / 0.5))
-    const exitY = -inOut(clamp((p - 0.28) / 0.6)) * exitReach
-    title.offset(conv * mergeShift, exitY, 0, -conv * lineGap + exitY * 1.04)
-    blurb.style.transform = `translate3d(0, ${(-e * H * 0.32).toFixed(1)}px, 0)`
-    blurb.style.opacity = String(1 - clamp(p * 2.6))
+    const exitK = inOut(clamp((p - 0.28) / 0.6))
+    const exitY = -exitK * exitReach
+    // the heading is the farthest piece: it arrives gently and recedes as it leaves
+    title.offset(conv * mergeShift, exitY, 0, -conv * lineGap + exitY * 1.04, depthAt(0.8, exitK * 0.7))
+    // the blurb sits nearer: it rises from further below and recedes faster
+    const blurbOut = clamp(p * 2.6)
+    blurb.style.transform = depthTf(depthAt(1.15, blurbOut * 0.9), blurbC.x, blurbC.y, 0, -e * H * 0.32)
+    blurb.style.opacity = String(1 - blurbOut)
 
     // the white heading shows only through a window the size of the reel
     const wx = rect.x.toFixed(1)
@@ -887,7 +776,7 @@ export function initWork(opts: WorkOptions) {
       // full screen from wherever it was: the canvas is fixed to the viewport now
       rect = lerpRect(cinema.from, { x: 0, y: 0, w: W, h: H, r: 0 }, cinema.zoom)
       gl.render(rect, pixSize, hoverAmt * (1 - cinema.zoom), 0, cinema.bright)
-    } else if (introVisible && !cardOpen) {
+    } else if (introVisible) {
       if (intro.started) playReel()
       const ip = intro.p
       const introAmt = 1 - clamp((ip - 0.3) / 0.62)
@@ -896,9 +785,6 @@ export function initWork(opts: WorkOptions) {
       const amt = Math.max(introAmt, hoverAmt)
       if (intro.started) gl.render(rect, pix, amt, sweep)
       else gl.clear()
-    } else if (cardsR.top <= 1 && cardsR.bottom >= H - 1 && !cardOpen) {
-      // the cards' small card shows the reel: keep it running (looped above)
-      playReel()
     } else if (!reel.paused) reel.pause()
 
     // ---- idle hiccups in the heading ----
@@ -918,32 +804,14 @@ export function initWork(opts: WorkOptions) {
     // growing underneath.
     const u = (H - cardsR.top) / (H * CARD_UNIT)
     const N = deck.length
-    const pinned = cardsR.top <= 1 && cardsR.bottom >= H - 1
-    // Only the card nearest its resting place plays; two moving video layers
-    // at once halve the frame rate on integrated GPUs, so the others hold a still.
-    let lead = -1
-    let leadD = 0.75
-    for (let i = 0; i < N; i++) {
-      const d = Math.abs(u - CARD_LEAD - i + 0.15)
-      if (d < leadD) {
-        leadD = d
-        lead = i
-      }
-    }
     const cx0 = W * 0.5
+    const deckPos: number[] = []
     deck.forEach((card, i) => {
       const s = u - CARD_LEAD - i // -1 appearing .. 0 full size .. 1 peeled away
-      const v = cardVideos[i]
+      deckPos.push(s)
       const show = s > -1 && s < 1.02
-      if (s > -2 && s < 1.1) ensureSrc(v)
       card.style.visibility = show ? "visible" : "hidden"
-      if (!show) {
-        if (!v.paused) v.pause()
-        return
-      }
-      if (i === lead && !cinema.on && !cardOpen) {
-        if (v.paused) v.play().catch(() => {})
-      } else if (!v.paused) v.pause()
+      if (!show) return
       // even cards leave to the left, odd ones to the right
       const side = i % 2 === 0 ? -1 : 1
       let ty: number
@@ -975,37 +843,53 @@ export function initWork(opts: WorkOptions) {
       // the card being peeled lies on top of the one growing beneath it
       card.style.zIndex = String(10 + N - i)
     })
+    // the card in front plays its film while the deck is on screen
+    films.update(deckPos, cardsR.top < H && cardsR.bottom > 0 && !cinema.on)
     const act = Math.round(clamp(u - CARD_LEAD - 0.35, 0, N - 1))
     if (act !== activeCard) {
       activeCard = act
       counter.textContent = `(${String(act + 1).padStart(2, "0")}—${String(N).padStart(2, "0")})`
     }
-    // the small card: the main reel, drawn from the reel itself (no second video)
-    const miniOn = pinned && u > 1
-    nextBtn.classList.toggle("is-on", miniOn)
-    if (miniOn && reel.readyState >= 2) drawMini()
-
-    // pixel overlay on the hovered card
-    if (pxCard && pxCard !== onCard) pxCard.classList.remove("is-px")
-    pxCard = onCard
-    if (onCard) {
-      onCard.classList.add("is-px")
-      drawPixelCard(onCard)
+    // the cards' words arrive out of the depth as their screen comes up, and
+    // recede into the depth above as it leaves after the last card
+    const cIn = cardsR.top > 0 ? clamp(cardsR.top / H) : 0
+    const cOut = cardsR.bottom < H ? clamp((H - cardsR.bottom) / H) : 0
+    let ctTf = ""
+    if (cIn > 0) {
+      // the layer is not pinned yet: its own top is the cards' top
+      const sIn = 1 / (1 + 0.9 * smooth(cIn))
+      ctTf = `scale(${sIn.toFixed(4)})`
+      cardsText.style.transformOrigin = `50% ${(VP_IN * H - cardsR.top).toFixed(1)}px`
+    } else if (cOut > 0) {
+      const sOut = 1 / (1 + 0.9 * smooth(cOut))
+      ctTf = `scale(${sOut.toFixed(4)})`
+      // (the layer stays pinned to the top until the cards' bottom passes it)
+      cardsText.style.transformOrigin = `50% ${(VP_OUT * H - Math.min(0, cardsR.bottom)).toFixed(1)}px`
+    }
+    // it fades as it recedes, and is gone before the next section comes under it
+    const ctOp = cOut > 0 ? 1 - smooth(clamp(cOut * 1.5)) : 1
+    if (ctTf !== lastCtTf) {
+      lastCtTf = ctTf
+      cardsText.style.transform = ctTf
+      cardsText.style.opacity = ctOp >= 1 ? "" : ctOp.toFixed(3)
+      cardsText.style.visibility = ctOp <= 0.001 ? "hidden" : ""
     }
 
     // ---- the bottom row: ink on the ground, white over the reel or the cards ----
-    // the bottom row belongs to the section: while the section is still
-    // arriving (or leaving, scrolling up) it sits at the foot of the section's
-    // first screen and moves with it, never riding up over the hero
-    const barShift = Math.max(0, rr.top)
-    barIn.style.transform = barShift > 0 ? `translate3d(0, ${barShift.toFixed(1)}px, 0)` : ""
+    // (it arrives out of the depth with the section; it never leaves)
+    const barTf = arrive > 0 ? depthTf(depthAt(0.6, 0), W / 2, H - barH / 2) : ""
+    if (barTf !== lastBarTf) {
+      lastBarTf = barTf
+      barIn.style.transform = barTf
+    }
     const barTop = H - barH
     const overReel = rect.y + rect.h + stageTop > barTop + barH * 0.4 && rect.x < W * 0.6 && introVisible
     const overCards = cardsR.top < barTop + barH * 0.5
     bar.classList.toggle("is-light", overReel || overCards)
 
     // ---- the cursor chip ----
-    const want = onHit || !!onCard
+    // the chip promises a film: only the reel plays one (the cards are placeholders)
+    const want = onHit
     cur.s += ((want ? 1 : 0) - cur.s) * (1 - Math.exp(-dt * 14))
     if (cur.x < -9000) {
       cur.x = ptr.x

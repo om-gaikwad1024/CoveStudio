@@ -320,10 +320,11 @@ export class Cat3D {
     this.camera.position.set(0, 0, 4)
   }
 
-  async load(url: string) {
+  /** Loads the model from a URL, or from bytes already fetched (see preload.ts). */
+  async load(src: string | ArrayBuffer) {
     const draco = new DRACOLoader().setDecoderPath("/draco/")
     const loader = new GLTFLoader().setDRACOLoader(draco)
-    const gltf = await loader.loadAsync(url)
+    const gltf = typeof src === "string" ? await loader.loadAsync(src) : await loader.parseAsync(src, "/models/")
     draco.dispose()
     const obj = gltf.scene
     const box = new Box3().setFromObject(obj)

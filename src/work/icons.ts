@@ -18,6 +18,12 @@ export const ICONS = {
   close: ["X...X", ".X.X.", "..X..", ".X.X.", "X...X"],
   tag: ["X.X", ".X.", "X.X"],
   square: ["XX", "XX"],
+  arrow: ["....X..", ".....X.", "XXXXXXX", ".....X.", "....X.."],
+  up: ["..X..", ".XXX.", "X.X.X", "..X..", "..X..", "..X.."],
+  menu: ["XXXXXX", "......", "XXXXXX", "......", "XXXXXX"],
+  plus: ["..X..", "..X..", "XXXXX", "..X..", "..X.."],
+  copy: ["XXXX..", "X..X..", "X..XXX", "XXXX.X", "...X.X", "...XXX"],
+  external: ["..XXX", "...XX", "..X.X", ".X...", "X...."],
 }
 
 export function soundSvg() {

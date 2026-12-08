@@ -9,6 +9,7 @@
     "preview": "vite preview --port 4173"
   },
   "dependencies": {
+    "@vercel/blob": "^2.9.0",
     "gsap": "^3.12.5",
     "lenis": "1.1.13",
     "three": "0.170.0"

@@ -1,14 +1,29 @@
 import "lenis/dist/lenis.css"
 import "./style.css"
 import "./work.css"
+import "./site.css"
 
 import gsap from "gsap"
 import Lenis from "lenis"
 import { Stage } from "./gl/stage"
 import { Globe, Tilt, elementInverse, globeUniforms } from "./hero"
 import { initWork } from "./work/work"
+import { Turn } from "./turn"
+import { initShell } from "./shell"
+import { preloadHome } from "./preload"
+import { cardHTML, countText, loadLive, type FilmsDoc } from "./site/films"
 
 const root = document.documentElement
+
+// the cards' live list (saved from the admin panel) comes in while the page loads
+const liveFilms = loadLive(6000)
+
+/** the live cards replace the ones the page was built with, before the deck starts */
+function applyFilms(doc: FilmsDoc) {
+  const deck = document.querySelector(".work__deck")
+  if (deck) deck.innerHTML = doc.cards.map(cardHTML).join("")
+  document.querySelectorAll("[data-work-count]").forEach((el) => (el.textContent = countText(doc.work.length)))
+}
 const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector(s) as T
 
 function loadImage(src: string) {
@@ -78,7 +93,7 @@ function burnIn(mark: HTMLElement, p: number) {
 // ---------- the page's entrance, played once the screen has flooded black ----------
 function entrance(showCat: () => void) {
   const tl = gsap.timeline({ paused: true })
-  const chrome = gsap.utils.toArray<HTMLElement>(".chrome > *")
+  const chrome = gsap.utils.toArray<HTMLElement>(".chrome__in > *")
   const mark = $(".hero__wordmark")
 
   tl.addLabel("open", 0)
@@ -98,12 +113,18 @@ function entrance(showCat: () => void) {
       },
       "open",
     )
-    .fromTo(chrome, { opacity: 0, y: -12 }, { opacity: 1, y: 0, duration: 0.8, ease: "power3.out", stagger: 0.07 }, "open+=0.1")
+    // the header and the objects arrive out of the depth below, like everything else on the site
     .fromTo(
-      [".hero__case", ".hero__cone", ".hero__services"],
-      { opacity: 0, y: 16 },
-      { opacity: 1, y: 0, duration: 0.9, ease: "power3.out", stagger: 0.1 },
-      "open+=0.35",
+      chrome,
+      { opacity: 0, y: 46, scale: 0.82 },
+      { opacity: 1, y: 0, scale: 1, duration: 1.2, ease: "power3.out", stagger: 0.07, clearProps: "transform" },
+      "open+=0.1",
+    )
+    .fromTo(
+      [".hero__services", ".hero__case", ".hero__cone"],
+      { opacity: 0, y: 110, scale: 0.7 },
+      { opacity: 1, y: 0, scale: 1, duration: 1.35, ease: "power3.out", stagger: 0.09, clearProps: "transform" },
+      "open+=0.25",
     )
     // the cat burns in with it
     .call(showCat, [], "open")
@@ -118,19 +139,50 @@ async function boot() {
   // sections play in order; scrolling waits until the loader has finished.
   if ("scrollRestoration" in history) history.scrollRestoration = "manual"
   window.scrollTo(0, 0)
-  // every wheel / touch gesture passes a gate first: a section that owns the
-  // gesture (the page turn, the card deck) takes it and the page does not scroll
+  // Every wheel / touch gesture passes a gate first (see work.ts): it may
+  // shorten the gesture so one gesture never runs past the next resting place.
+  // Touch is driven by Lenis too (syncTouch), so a finger, a wheel and a
+  // trackpad all move the page through the same smoothing.
   let scrollGate: ((e: { deltaY: number; event: Event }) => boolean) | null = null
   const lenis = new Lenis({
     lerp: 0.075,
     wheelMultiplier: 0.85,
     touchMultiplier: 1.4,
     smoothWheel: true,
+    syncTouch: true,
     virtualScroll: (e) => (scrollGate ? scrollGate(e as { deltaY: number; event: Event }) : true),
   })
   gsap.ticker.add((t) => lenis.raf(t * 1000))
   gsap.ticker.lagSmoothing(0)
   lenis.stop()
+
+  // menu, page transitions, film player, reveals and the sections after the cards
+  const shell = initShell(lenis)
+  // reached through a page transition: the curtain is down instead of the white loader
+  const arriving = shell.transitions.covered
+
+  // The hero -> Works turn, scrubbed by the scroll (see turn.ts). Nearer pieces
+  // (larger numbers) rise and shrink faster than far ones.
+  const heroEl = $(".hero")
+  const depths = Array.from(document.querySelectorAll<HTMLElement>(".hero .depth, .hero-objects .depth"))
+  // (the wordmark starts out moving about as fast as the scroll; the CD, the
+  // nearest, about twice as fast; the header, the farthest, about half)
+  const depthOf = (el: HTMLElement) => {
+    if (el.querySelector(".hero__mark")) return 0.85
+    if (el.querySelector(".hero__cat")) return 1.0
+    if (el.querySelector(".hero__services")) return 1.15
+    if (el.querySelector(".hero__case")) return 1.35
+    if (el.querySelector(".hero__cone")) return 1.25
+    return 1
+  }
+  const turn = new Turn(
+    heroEl,
+    [heroEl, $(".hero-objects"), $(".chrome")],
+    [[$(".chrome__in"), 0.6], ...depths.map((el) => [el, depthOf(el)] as [HTMLElement, number])],
+    () => $(".work__stage").clientHeight || window.innerHeight,
+  )
+  lenis.on("scroll", () => turn.apply(lenis.scroll))
+  turn.apply(0)
 
   const canvas = $<HTMLCanvasElement>("#gl")
   const loader = $(".loader")
@@ -214,9 +266,18 @@ async function boot() {
     elementInverse(markEl, dpr, H, L.markInv)
     stage.markShownPx = markEl.offsetWidth * dpr
     L.markOn = root.classList.contains("is-loading") ? 0 : parseFloat(getComputedStyle(markEl).opacity) || 0
+    // (where the turn's front has uncovered it, the mark is gone from the page too)
+    if (turn.t > 0) {
+      const mr = markEl.parentElement!.getBoundingClientRect()
+      L.markOn *= turn.alphaAt(mr.left + mr.width / 2, mr.top + mr.height / 2)
+    }
     L.markClip = wipe.u
     const g = globeUniforms(globe, globeSvg, dpr, H)
-    const gOp = badge.offsetParent ? parseFloat(getComputedStyle(badge).opacity) || 0 : 0
+    let gOp = badge.offsetParent ? parseFloat(getComputedStyle(badge).opacity) || 0 : 0
+    if (turn.t > 0) {
+      const br = badge.getBoundingClientRect()
+      gOp *= turn.alphaAt(br.left + br.width / 2, br.top + br.height / 2)
+    }
     if (g) {
       L.globe = [g.globe[0], g.globe[1], g.globe[2], root.classList.contains("is-loading") ? 0 : gOp]
       L.mer = [g.mer[0], g.mer[1], g.mer[2]]
@@ -228,25 +289,44 @@ async function boot() {
     gsap.ticker.add((_, d) => tick(d / 1000))
   }
 
-  // wait for what the first screen needs; the cat waits with it
-  const minWait = new Promise((r) => setTimeout(r, 700))
-  await Promise.all([
-    loadImage("/img/cat-icon.webp").catch(() => null),
-    decoded($<HTMLImageElement>(".hero__wordmark")),
-    decoded($<HTMLImageElement>(".hero__case-img")),
-    decoded($<HTMLImageElement>(".hero__cone img")),
-    fontsReady(),
-    minWait,
+  // Wait for what the first screen needs, the 3D cat included, and show how
+  // far along it is (on the loader, or on the curtain after a page transition).
+  const pctEl = document.querySelector<HTMLElement>(".loader__pct")
+  const barEl = document.querySelector<HTMLElement>(".loader__bar i")
+  const showPct = (p: number) => {
+    if (pctEl) pctEl.textContent = `${Math.round(p * 100)}%`
+    if (barEl) barEl.style.transform = `scaleX(${p.toFixed(3)})`
+    if (arriving) shell.transitions.progress(p)
+  }
+  const minWait = new Promise((r) => setTimeout(r, arriving ? 250 : 700))
+  const pre = await Promise.race([
+    preloadHome(
+      [
+        loadImage("/img/cat-icon.webp").catch(() => null),
+        decoded($<HTMLImageElement>(".hero__wordmark")),
+        decoded($<HTMLImageElement>(".hero__case-img")),
+        decoded($<HTMLImageElement>(".hero__cone img")),
+        fontsReady(),
+        minWait,
+      ],
+      showPct,
+    ),
+    // a very slow connection never holds the page for ever: the cat then follows on its own
+    new Promise<{ catModel: null }>((r) => setTimeout(() => r({ catModel: null }), 20000)),
   ])
+  showPct(1)
   if (stage) stage.setMarkImage($<HTMLImageElement>(".hero__wordmark"))
   stage?.mask.invalidateFonts()
+  // the front also wipes the letters it has uncovered out of the ink's mask
+  stage?.mask.addSource({ paint: (ctx) => turn.paintMask(ctx) })
+  turn.measure()
+  turn.apply(lenis.scroll)
   // One ink trail for the whole page, one rule (see gl/stage.ts): white ink
   // laid over everything in "difference", so whatever lies under it inverts.
   // It steps aside only while a film fills the screen.
-  const heroEl = $(".hero")
   let stageOn = true
   let cinema = false
-  let heroShown = true
+  let entranceLive = true
   const syncStage = () => {
     if (!stage || stage.loaderT !== null) return
     const difEl = document.getElementById("gl-dif")
@@ -261,18 +341,15 @@ async function boot() {
       if (difEl) difEl.style.visibility = ""
       stage.start()
     }
-    // the hero's type moves with the page: repaint what the ink knows of it
-    const b = heroEl.getBoundingClientRect().bottom
-    if (b > 0) {
-      heroShown = true
-      stage.mask.dirty = true
-    } else if (heroShown) {
-      heroShown = false
-      stage.mask.dirty = true // one last repaint: the hero's marks are gone
-    }
+    // while the hero is turning away its type moves every frame: the ink's
+    // picture of it is repainted every frame, and once more when it settles
+    stage.maskLive = entranceLive || (turn.t > 0 && turn.t < 1)
+    stage.mask.dirty = true
   }
-  window.addEventListener("scroll", syncStage, { passive: true })
+  lenis.on("scroll", syncStage)
   window.addEventListener("resize", () => {
+    turn.measure()
+    turn.apply(lenis.scroll)
     syncStage()
     stage?.mask.invalidateFonts()
   })
@@ -280,12 +357,18 @@ async function boot() {
     if (!document.hidden && !stageOn) stage?.stop()
   })
 
+  // the cards: the live list if it has come (it nearly always has by now)
+  const films = await Promise.race([liveFilms, new Promise<null>((r) => setTimeout(() => r(null), 400))])
+  if (films) applyFilms(films)
+
   // the Works section measures its type now that the fonts are in
   let work: ReturnType<typeof initWork> = null
   try {
     work = initWork({
       lenis,
       setScrollGate: (g) => (scrollGate = g),
+      turn,
+      catModel: pre.catModel,
       catSlot: $(".hero__cat"),
       onCinema: (on) => {
         cinema = on
@@ -302,6 +385,7 @@ async function boot() {
     gsap.to(loader, { opacity: 0, duration: 0.5, onComplete: () => loader.remove() })
     tl.play()
     lenis.start()
+    shell.transitions.arrive()
     return
   }
 
@@ -315,31 +399,33 @@ async function boot() {
 
   // dev only: ?freeze=0.6 holds the loader at that second
   const freeze = import.meta.env.DEV ? parseFloat(new URLSearchParams(location.search).get("freeze") || "") : NaN
-  if (import.meta.env.DEV) (window as any).__cove = { stage, tl }
+  if (import.meta.env.DEV) (window as any).__cove = { stage, tl, lenis, turn }
 
-  // Above the hero's bottom edge the ink is the original trail (#gl, normal
-  // blending). Below it the same pixels are shown through #gl-dif in
-  // "difference", so they invert the section underneath. While the edge is on
-  // screen both show, each clipped to its side; otherwise only one does.
+  // Over the hero the ink is the original trail (#gl, normal blending). Over
+  // the Works section the same pixels are shown through #gl-dif in
+  // "difference", so they invert the section underneath. While the turn's
+  // front is on screen both show, each clipped to its side of the front's
+  // middle line; otherwise only one does.
   const dif = $<HTMLCanvasElement>("#gl-dif")
   const difCtx = dif.getContext("2d")
   let inkReady = false
   let lastSplit = ""
   stage.afterFrame = () => {
     if (!inkReady) return
-    const H = window.innerHeight
-    const b = heroEl.getBoundingClientRect().bottom
-    let mode: string
-    if (b >= H - 0.5) mode = "hero"
-    else if (b <= 0.5) mode = "page"
-    else mode = "split"
-    const key = mode === "split" ? `split:${b.toFixed(1)}` : mode
+    const t = turn.t
+    const mode = t <= 0 ? "hero" : t >= 1 ? "page" : "split"
+    const key = mode === "split" ? `split:${t.toFixed(4)}` : mode
     if (key !== lastSplit) {
       lastSplit = key
       canvas.style.mixBlendMode = mode === "page" ? "difference" : ""
-      canvas.style.clipPath = mode === "split" ? `inset(0 0 ${(H - b).toFixed(1)}px 0)` : ""
       dif.style.display = mode === "split" ? "block" : "none"
-      if (mode === "split") dif.style.clipPath = `inset(${b.toFixed(1)}px 0 0 0)`
+      if (mode === "split") {
+        const W = window.innerWidth
+        const H = window.innerHeight
+        const line = turn.splitPolygon().join(", ")
+        canvas.style.clipPath = `polygon(0px 0px, ${W}px 0px, ${line})`
+        dif.style.clipPath = `polygon(${line}, 0px ${H}px, ${W}px ${H}px)`
+      } else canvas.style.clipPath = ""
     }
     if (mode === "split" && difCtx) {
       if (dif.width !== canvas.width) dif.width = canvas.width
@@ -350,6 +436,31 @@ async function boot() {
   }
 
   stage.maskLive = true
+  const opened = () => {
+    tl.eventCallback("onComplete", () => {
+      entranceLive = false
+      stage!.maskLive = turn.t > 0 && turn.t < 1
+      stage!.mask.dirty = true
+      // the hero's pieces are at rest now: measure where they stand
+      turn.measure()
+      turn.apply(lenis.scroll)
+      loadCd()
+      syncStage()
+    })
+  }
+  if (arriving) {
+    // no white loader: the curtain lifts off the hero as it enters
+    loader.remove()
+    stage.loaderT = null
+    inkReady = true
+    stage.onFrame = (dt) => tick(dt)
+    shell.transitions.progress(null)
+    tl.play()
+    lenis.start()
+    opened()
+    shell.transitions.arrive()
+    return
+  }
   stage.loaderT = 0
   let done = false
   stage.onFrame = (dt) => {
@@ -368,12 +479,7 @@ async function boot() {
       inkReady = true
       tl.play()
       lenis.start()
-      tl.eventCallback("onComplete", () => {
-        stage!.maskLive = false
-        stage!.mask.dirty = true
-        loadCd()
-        syncStage()
-      })
+      opened()
     }
   }
 }

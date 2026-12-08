@@ -40,6 +40,8 @@
   --mono: var(--display);
 
   --gutter: clamp(18px, 3.4vw, 56px);
+  /* one unit drives the hero's composition: 16px on the 1600×743 reference */
+  --u: min(1vw, 2.15svh);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
@@ -103,6 +105,7 @@ img {
 /* the hero is a picture, not text to select: no selection, so nothing in it
    (the wordmark, the cat, the CD) can be dragged out as a selection */
 .hero,
+.hero-objects,
 .chrome,
 .work__stage,
 .work__media,
@@ -210,18 +213,24 @@ img {
 }
 
 /* ---------- chrome ---------- */
-/* the header belongs to the hero: it scrolls away with it */
+/* The header belongs to the hero: fixed over the page with it (under the ink
+   trail, z 19), it rises away in the turn. The outer box wears the turn's
+   mask and never moves; the inner one carries the depth. */
 .chrome {
-  position: absolute;
+  position: fixed;
   inset: 0 0 auto 0;
+  z-index: 19;
+  pointer-events: none;
+}
+
+.chrome__in {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   padding: clamp(18px, 2.6vw, 36px) var(--gutter) 0;
-  pointer-events: none;
 }
 
-.chrome > * {
+.chrome__in > * {
   pointer-events: auto;
 }
 
@@ -312,14 +321,52 @@ img {
 }
 
 /* ---------- hero ---------- */
+/* The hero is a fixed layer lying over the Works section's first screen
+   (z 18: over the section's words and reel, under the ink trail). Scrolling
+   turns it away (turn.ts): the .depth layers rise and shrink, each at its own
+   depth, while a soft front lifts away and uncovers the section. */
 .hero {
-  /* one unit drives the composition: 16px on the 1600×743 reference */
-  --u: min(1vw, 2.15svh);
-  position: relative;
-  height: 100vh;
-  height: 100svh;
-  min-height: 560px;
+  position: fixed;
+  inset: 0;
+  z-index: 18;
   overflow: hidden;
+}
+
+/* The hero's dark ground: an ellipse wider than the screen (turn.ts sizes it
+   and slides it up), solid black inside, its rim a soft band that goes deep
+   green as it clears to the lime below. At rest it covers the whole screen. */
+.hero__curtain {
+  position: absolute;
+  top: 0;
+  pointer-events: none;
+  will-change: transform;
+  background: radial-gradient(
+    closest-side,
+    var(--base) 0%,
+    var(--base) 62%,
+    #0d1d0b 72%,
+    rgba(16, 45, 13, 0.85) 78%,
+    rgba(24, 66, 15, 0.55) 86%,
+    rgba(34, 88, 17, 0.25) 93%,
+    rgba(42, 99, 18, 0) 100%
+  );
+}
+
+/* one moving layer of the turn: fills the screen, so what it carries keeps
+   its place; the turn sets its transform */
+.depth {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+/* the objects ride above the ink trail (it flows under them) */
+.hero-objects {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  pointer-events: none;
 }
 
 .hero__title {
@@ -423,6 +470,7 @@ img {
 
 .hero__case {
   cursor: pointer;
+  pointer-events: auto;
 }
 
 /* the cone stands above the services list, an object like the case */
@@ -491,7 +539,7 @@ img {
   .chrome__badge {
     display: none;
   }
-  .chrome {
+  .chrome__in {
     grid-template-columns: auto 1fr;
   }
   .pill {
@@ -500,7 +548,7 @@ img {
 }
 
 /* ---------- entrance states (JS takes them from here) ---------- */
-.is-loading .chrome > *,
+.is-loading .chrome__in > *,
 .is-loading .hero__wordmark,
 .is-loading .hero__case,
 .is-loading .hero__cone,

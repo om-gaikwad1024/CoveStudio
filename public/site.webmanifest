@@ -1,0 +1,9 @@
+{
+  "name": "Cove Studio",
+  "short_name": "Cove",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0a0a0b",
+  "theme_color": "#0a0a0b",
+  "icons": [{ "src": "/img/favicon.png", "sizes": "any", "type": "image/png" }]
+}

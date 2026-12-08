@@ -184,6 +184,13 @@ export class Stage {
 
   // ---------- input ----------
   private onMove = (e: PointerEvent) => {
+    // The trail follows a mouse or a trackpad only. A finger on a phone or a
+    // tablet is scrolling or tapping, not drawing: it lays no ink.
+    if (e.pointerType === "touch") {
+      this.lastPtr.has = false
+      this.predicted = null
+      return
+    }
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : []
     if (evs.length) for (const c of evs) this.moves.push({ x: c.clientX, y: c.clientY })
     else this.moves.push({ x: e.clientX, y: e.clientY })
@@ -196,6 +203,7 @@ export class Stage {
     this.predicted = pred.length ? { x: pred[pred.length - 1].clientX, y: pred[pred.length - 1].clientY } : null
   }
   private onDown = (e: PointerEvent) => {
+    if (e.pointerType === "touch") return
     this.ptr.down = true
     this.onMove(e)
   }

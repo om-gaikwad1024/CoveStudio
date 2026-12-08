@@ -163,9 +163,3 @@ export function blit(gl: GL, target: Target | null, w?: number, h?: number) {
   }
   gl.drawArrays(gl.TRIANGLES, 0, 3)
 }
-
-export function hexToRgb(hex: string): [number, number, number] {
-  let h = hex.replace("#", "")
-  if (h.length === 3) h = h.split("").map((x) => x + x).join("")
-  return [parseInt(h.slice(0, 2), 16) / 255, parseInt(h.slice(2, 4), 16) / 255, parseInt(h.slice(4, 6), 16) / 255]
-}

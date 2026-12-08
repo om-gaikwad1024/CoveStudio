@@ -109,6 +109,10 @@ export class MaskPainter {
       ctx.rect(r.left, r.top, r.width, r.height)
       ctx.clip()
     }
+    // the type may be drawn scaled (the hero shrinks as it turns away): draw
+    // each word at the scale it is shown at
+    const sc = el instanceof HTMLElement && el.offsetWidth > 0 ? el.getBoundingClientRect().width / el.offsetWidth : 1
+    const scaled = Math.abs(sc - 1) > 0.002
     const range = document.createRange()
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
     let node: Node | null
@@ -124,6 +128,15 @@ export class MaskPainter {
         if (!rects.length) continue
         const r = rects[0]
         const word = f.upper ? m[0].toUpperCase() : m[0]
+        if (scaled) {
+          const y = r.top + (r.height - (f.asc + f.desc) * sc) / 2 + f.asc * sc
+          ctx.save()
+          ctx.translate(r.left, y)
+          ctx.scale(sc, sc)
+          ctx.fillText(word, 0, 0)
+          ctx.restore()
+          continue
+        }
         const y = r.top + (r.height - (f.asc + f.desc)) / 2 + f.asc
         ctx.fillText(word, r.left, y)
       }
