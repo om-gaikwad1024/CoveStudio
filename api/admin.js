@@ -3,7 +3,8 @@
 // Set in Vercel → Project → Settings → Environment Variables:
 //   ADMIN_PASSWORD   the admin panel's password (long; a phrase of 4+ words is good)
 // and connect a Blob store to the project (see _store.js). Without both the
-// panel answers "not set up yet".
+// panel answers "not set up yet"; if the store can't be reached it answers
+// "store" (see the function's logs in Vercel for why).
 //
 // POST JSON { action, ... }:
 //   login  { password }      → sets the session cookie (30 days)
@@ -21,7 +22,7 @@
 
 import { createHash, createHmac, timingSafeEqual } from "node:crypto"
 import { cleanDoc, isInvalid, uploadsIn, ytId } from "./_films.js"
-import { putThumb, readDoc, storeKind, sweepThumbs, writeDoc } from "./_store.js"
+import { authFrom, putThumb, readDoc, storeKind, sweepThumbs, writeDoc } from "./_store.js"
 
 const COOKIE = "cove_admin"
 const SESSION_S = 30 * 24 * 60 * 60
@@ -148,8 +149,9 @@ export default async function handler(req, res) {
 
   if (!signedIn(req)) return send(res, 401, { ok: false, error: "session" })
 
+  const auth = authFrom(req)
   try {
-    if (action === "load") return send(res, 200, { ok: true, doc: await readDoc() })
+    if (action === "load") return send(res, 200, { ok: true, doc: await readDoc(auth) })
 
     if (action === "save") {
       let doc
@@ -159,13 +161,13 @@ export default async function handler(req, res) {
         if (isInvalid(e)) return send(res, 422, { ok: false, error: "invalid", message: e.message })
         throw e
       }
-      const current = await readDoc()
+      const current = await readDoc(auth)
       const rev = Number(current?.rev || 0)
       if (Number(b.rev || 0) !== rev) return send(res, 409, { ok: false, error: "changed", doc: current })
       doc.rev = rev + 1
-      await writeDoc(doc)
+      await writeDoc(doc, auth)
       // old uploads nothing uses any more (best effort: a failure never fails the save)
-      await sweepThumbs(uploadsIn(doc)).catch((e) => console.error("admin: sweep failed", e))
+      await sweepThumbs(uploadsIn(doc), auth).catch((e) => console.error("admin: sweep failed", e))
       return send(res, 200, { ok: true, doc })
     }
 
@@ -176,7 +178,7 @@ export default async function handler(req, res) {
       if (bytes.length > MAX_IMAGE) return send(res, 413, { ok: false, error: "size" })
       const kind = sniff(bytes)
       if (!kind) return send(res, 422, { ok: false, error: "image" })
-      const url = await putThumb(bytes, kind[0], kind[1])
+      const url = await putThumb(bytes, kind[0], kind[1], auth)
       return send(res, 200, { ok: true, url })
     }
 

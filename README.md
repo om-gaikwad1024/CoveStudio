@@ -54,7 +54,8 @@ Every save is validated on the server (`api/_films.js`).
 
 **Set-up, once, in Vercel:**
 1. Storage → Create → **Blob** (public access) → connect it to this project. That sets
-   `BLOB_READ_WRITE_TOKEN`.
+   `BLOB_STORE_ID` (newer stores, which sign in with Vercel's per-request OIDC token) or
+   `BLOB_READ_WRITE_TOKEN` (older ones); either works.
 2. Settings → Environment Variables → `ADMIN_PASSWORD`: a long password (a phrase of 4+ words).
 3. Redeploy once.
 

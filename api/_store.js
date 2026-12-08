@@ -1,8 +1,10 @@
 // Where the films list and uploaded thumbnails live.
 //
 // On Vercel: a Vercel Blob store connected to the project (Vercel → Storage →
-// Create → Blob, public access → Connect). Connecting it sets
-// BLOB_READ_WRITE_TOKEN, which is all this needs.
+// Create → Blob, public access → Connect). Connecting it sets either
+// BLOB_STORE_ID (newer stores: each request then carries a short-lived
+// Vercel OIDC token, passed on here) or BLOB_READ_WRITE_TOKEN (older ones).
+// Either is all this needs.
 //
 // While developing (`npm run dev`): a folder on disk, .cove-store/, which the
 // dev server serves at /__store/ (see vite.config.ts).
@@ -18,9 +20,20 @@ const local = () => process.env.COVE_DEV_STORE || ""
 
 /** "blob" on Vercel, "local" in development, "" when nothing is set up */
 export function storeKind() {
-  if (process.env.BLOB_READ_WRITE_TOKEN) return "blob"
+  if (process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID) return "blob"
   if (local()) return "local"
   return ""
+}
+
+/**
+ * The store's credentials for this request: the OIDC token Vercel sends with
+ * every request to a function, with the store's id. (Older stores use
+ * BLOB_READ_WRITE_TOKEN, which the library reads by itself.)
+ */
+export function authFrom(req) {
+  const oidcToken = String(req?.headers?.["x-vercel-oidc-token"] || "").trim()
+  const storeId = String(process.env.BLOB_STORE_ID || "").trim()
+  return oidcToken && storeId ? { oidcToken, storeId } : {}
 }
 
 /** an uploaded thumbnail's address is one of ours */
@@ -36,7 +49,7 @@ export function isOurUpload(src) {
 }
 
 /** the saved films document, or null before the first save */
-export async function readDoc() {
+export async function readDoc(auth = {}) {
   if (storeKind() === "local") {
     try {
       return JSON.parse(await fs.readFile(join(local(), DOC), "utf8"))
@@ -46,13 +59,13 @@ export async function readDoc() {
   }
   const { get } = await import("@vercel/blob")
   // straight from storage, never an older cached copy
-  const r = await get(DOC, { access: "public", useCache: false })
+  const r = await get(DOC, { access: "public", useCache: false, ...auth })
   if (!r || r.statusCode !== 200 || !r.stream) return null
   const text = await new Response(r.stream).text()
   return JSON.parse(text)
 }
 
-export async function writeDoc(doc) {
+export async function writeDoc(doc, auth = {}) {
   const body = JSON.stringify(doc)
   if (storeKind() === "local") {
     const f = join(local(), DOC)
@@ -67,11 +80,12 @@ export async function writeDoc(doc) {
     allowOverwrite: true,
     contentType: "application/json",
     cacheControlMaxAge: 60,
+    ...auth,
   })
 }
 
 /** stores an image and answers its public address */
-export async function putThumb(bytes, ext, type) {
+export async function putThumb(bytes, ext, type, auth = {}) {
   const name = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}.${ext}`
   if (storeKind() === "local") {
     const f = join(local(), THUMBS, name)
@@ -80,7 +94,7 @@ export async function putThumb(bytes, ext, type) {
     return `/__store/${THUMBS}${name}`
   }
   const { put } = await import("@vercel/blob")
-  const r = await put(THUMBS + name, bytes, { access: "public", addRandomSuffix: false, contentType: type, cacheControlMaxAge: 31536000 })
+  const r = await put(THUMBS + name, bytes, { access: "public", addRandomSuffix: false, contentType: type, cacheControlMaxAge: 31536000, ...auth })
   return r.url
 }
 
@@ -88,7 +102,7 @@ export async function putThumb(bytes, ext, type) {
  * Removes uploaded thumbnails no film uses any more. Uploads younger than an
  * hour are kept: they may belong to an edit that isn't saved yet.
  */
-export async function sweepThumbs(used) {
+export async function sweepThumbs(used, auth = {}) {
   const keep = new Set(used)
   const hour = Date.now() - 60 * 60 * 1000
   if (storeKind() === "local") {
@@ -110,9 +124,9 @@ export async function sweepThumbs(used) {
   let cursor
   const gone = []
   do {
-    const r = await list({ prefix: THUMBS, cursor, limit: 1000 })
+    const r = await list({ prefix: THUMBS, cursor, limit: 1000, ...auth })
     for (const b of r.blobs) if (!keep.has(b.url) && new Date(b.uploadedAt).getTime() < hour) gone.push(b.url)
     cursor = r.hasMore ? r.cursor : undefined
   } while (cursor)
-  if (gone.length) await del(gone)
+  if (gone.length) await del(gone, auth)
 }

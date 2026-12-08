@@ -6,7 +6,7 @@
 // keeps a copy for 15 s (browsers keep none), so a save shows on the site
 // within seconds while a busy day still costs only a few reads from storage.
 
-import { readDoc, storeKind } from "./_store.js"
+import { authFrom, readDoc, storeKind } from "./_store.js"
 
 export default async function handler(req, res) {
   res.setHeader("content-type", "application/json; charset=utf-8")
@@ -21,7 +21,7 @@ export default async function handler(req, res) {
     return res.end(JSON.stringify({ ok: true, doc: null }))
   }
   try {
-    const doc = await readDoc()
+    const doc = await readDoc(authFrom(req))
     // Vercel's edge keeps it briefly; browsers always ask again (never an older list)
     res.setHeader("vercel-cdn-cache-control", "max-age=15, stale-while-revalidate=600")
     res.setHeader("cache-control", "public, max-age=0, must-revalidate")
