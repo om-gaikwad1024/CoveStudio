@@ -291,3 +291,4 @@ Performance (Iris Xe, 1600×760, trail running): turn 57–58 fps / p95 17 ms, g
 cards 57 fps. Only the card
 nearest the centre plays; two playing video layers at once halve the frame rate. Encode with `setsar=1`:
 the source has 959:960 pixels.
+ 
